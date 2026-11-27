@@ -70,6 +70,7 @@ mt7603_update_beacon_iter(void *priv, u8 *mac, struct ieee80211_vif *vif)
 	}
 
 	mt76_tx_queue_skb(dev, q, skb, &mvif->sta.wcid, NULL);
+	dev->bcast_queued = true;
 
 out:
 	spin_unlock_bh(&dev->ps_lock);
@@ -111,6 +112,7 @@ void mt7603_pre_tbtt_tasklet(unsigned long arg)
 	if (mt76_hw(dev)->conf.flags & IEEE80211_CONF_OFFCHANNEL)
 		return;
 
+	dev->bcast_queued = false;
 	data.dev = dev;
 	__skb_queue_head_init(&data.q);
 
@@ -137,7 +139,7 @@ void mt7603_pre_tbtt_tasklet(unsigned long arg)
 
 	mt76_csa_check(&dev->mt76);
 	if (dev->mt76.csa_complete)
-		return;
+		goto out;
 
 	q = dev->mt76.q_tx[MT_TXQ_CAB].q;
 	do {
@@ -149,7 +151,7 @@ void mt7603_pre_tbtt_tasklet(unsigned long arg)
 		 skb_queue_len(&data.q) < 8);
 
 	if (skb_queue_empty(&data.q))
-		return;
+		goto out;
 
 	for (i = 0; i < ARRAY_SIZE(data.tail); i++) {
 		if (!data.tail[i])
@@ -165,6 +167,7 @@ void mt7603_pre_tbtt_tasklet(unsigned long arg)
 		struct mt7603_vif *mvif = (struct mt7603_vif *)vif->drv_priv;
 
 		mt76_tx_queue_skb(dev, q, skb, &mvif->sta.wcid, NULL);
+		dev->bcast_queued = true;
 	}
 	mt76_queue_kick(dev, q);
 	spin_unlock(&q->lock);
@@ -177,6 +180,9 @@ void mt7603_pre_tbtt_tasklet(unsigned long arg)
 		MT_WF_ARB_CAB_START_BSSn(0) |
 		(MT_WF_ARB_CAB_START_BSS0n(1) *
 		 ((1 << (MT7603_MAX_INTERFACES - 1)) - 1)));
+out:
+	if (dev->bcast_queued)
+		atomic_inc(&dev->bcast_check);
 }
 
 void mt7603_beacon_set_timer(struct mt7603_dev *dev, int idx, int intval)

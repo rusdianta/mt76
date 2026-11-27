@@ -1100,6 +1100,8 @@ int mt7603_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
 	}
 
 	pid = mt76_tx_status_skb_add(mdev, wcid, tx_info->skb);
+	if (qid >= MT_TXQ_BEACON)
+		pid = MT7603_PACKET_ID_BCAST;
 
 	if (info->flags & IEEE80211_TX_CTL_RATE_CTRL_PROBE) {
 		spin_lock_bh(&dev->mt76.lock);
@@ -1296,6 +1298,11 @@ void mt7603_mac_add_txs(struct mt7603_dev *dev, void *data)
 	txs = le32_to_cpu(txs_data[3]);
 	wcidx = FIELD_GET(MT_TXS3_WCID, txs);
 
+	if (pid == MT7603_PACKET_ID_BCAST) {
+		atomic_set(&dev->bcast_check, 0);
+		return;
+	}
+
 	if (pid == MT_PACKET_ID_NO_ACK)
 		return;
 
@@ -1367,6 +1374,7 @@ static void mt7603_pse_reset(struct mt7603_dev *dev)
 
 	/* Reset PSE */
 	mt76_set(dev, MT_MCU_DEBUG_RESET, MT_MCU_DEBUG_RESET_PSE);
+	atomic_set(&dev->bcast_check, 0);
 
 	if (!mt76_poll_msec(dev, MT_MCU_DEBUG_RESET,
 			    MT_MCU_DEBUG_RESET_PSE_S,
@@ -1503,6 +1511,7 @@ static void mt7603_mac_watchdog_reset(struct mt7603_dev *dev)
 		mt76_queue_rx_reset(dev, i);
 
 	if (dev->failed_pse_reset_attempts ||
+	    dev->cur_reset_cause == RESET_CAUSE_BCAST_TXS_TIMEOUT ||
 	    dev->cur_reset_cause == RESET_CAUSE_RX_PSE_BUSY)
 		mt7603_pse_reset(dev);
 
@@ -1652,6 +1661,23 @@ mt7603_watchdog_check(struct mt7603_dev *dev, u8 *counter,
 trigger:
 	dev->cur_reset_cause = cause;
 	dev->reset_cause[cause]++;
+	return true;
+}
+
+static bool
+mt7603_watchdog_bcast_check(struct mt7603_dev *dev)
+{
+	if (dev->reset_test == RESET_CAUSE_BCAST_TXS_TIMEOUT + 1) {
+		dev->reset_test = 0;
+		goto trigger;
+	}
+
+	if (atomic_read(&dev->bcast_check) <
+	    MT7603_WATCHDOG_BCAST_TIMEOUT)
+		return false;
+trigger:
+	dev->cur_reset_cause = RESET_CAUSE_BCAST_TXS_TIMEOUT;
+	dev->reset_cause[RESET_CAUSE_BCAST_TXS_TIMEOUT]++;
 	return true;
 }
 
@@ -1930,6 +1956,7 @@ void mt7603_mac_work(struct work_struct *work)
 				  RESET_CAUSE_RX_PSE_BUSY,
 				  MT7603_WATCHDOG_TIMEOUT,
 				  mt7603_rx_pse_busy) ||
+	    mt7603_watchdog_bcast_check(dev) ||
 	    mt7603_watchdog_check(dev, &dev->beacon_check,
 				  RESET_CAUSE_BEACON_STUCK,
 				  MT7603_WATCHDOG_TIMEOUT,
@@ -1951,6 +1978,7 @@ void mt7603_mac_work(struct work_struct *work)
 				  MT7603_WATCHDOG_TIMEOUT,
 				  NULL) ||
 	    dev->failed_pse_reset_attempts) {
+		atomic_set(&dev->bcast_check, 0);
 		dev->beacon_check = 0;
 		dev->tx_dma_check = 0;
 		dev->tx_hang_check = 0;

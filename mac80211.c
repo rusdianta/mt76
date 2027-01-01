@@ -699,8 +699,7 @@ static struct ieee80211_sta *mt76_rx_convert(struct sk_buff *skb)
 	return wcid_to_sta(mstat.wcid);
 }
 
-static void
-mt76_check_ccmp_pn(struct sk_buff *skb)
+void mt76_check_ccmp_pn(struct sk_buff *skb)
 {
 	struct mt76_rx_status *status = (struct mt76_rx_status *)skb->cb;
 	struct mt76_wcid *wcid = status->wcid;
@@ -712,6 +711,9 @@ mt76_check_ccmp_pn(struct sk_buff *skb)
 		return;
 
 	if (status->flag & RX_FLAG_ONLY_MONITOR)
+		return;
+
+	if (status->skip_pn_check)
 		return;
 
 	if (!wcid || !wcid->rx_check_pn)

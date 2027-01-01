@@ -416,7 +416,7 @@ struct mt76_rx_status {
 
 	u8 iv[6];
 
-	u8 aggr:1;
+	u8 aggr:1, skip_pn_check:1;
 	u8 tid;
 	u16 seqno;
 
@@ -848,6 +848,7 @@ void mt76_rx_complete(struct mt76_dev *dev, struct sk_buff_head *frames,
 void mt76_rx_poll_complete(struct mt76_dev *dev, enum mt76_rxq_id q,
 			   struct napi_struct *napi);
 void mt76_rx_aggr_reorder(struct sk_buff *skb, struct sk_buff_head *frames);
+void mt76_check_ccmp_pn(struct sk_buff *skb);
 void mt76_queue_tx_complete(struct mt76_dev *dev, struct mt76_queue *q,
 			    struct mt76_queue_entry *e);
 u32 mt76_calc_rx_airtime(struct mt76_dev *dev, struct mt76_rx_status *status,

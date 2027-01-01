@@ -1310,9 +1310,11 @@ void mt7603_mac_add_txs(struct mt7603_dev *dev, void *data)
 	sta = wcid_to_sta(wcid);
 
 	if (!test_bit(MT76_RESET, &dev->mt76.state) && wcid->sta &&
-		list_empty(&msta->poll_list)) {
+	    list_empty(&msta->poll_list)) {
 		spin_lock_bh(&dev->mt76.sta_poll_lock);
-		list_add_tail(&msta->poll_list, &dev->mt76.sta_poll_list);
+		if (rcu_access_pointer(dev->mt76.wcid[wcidx]) == wcid &&
+		    list_empty(&msta->poll_list))
+			list_add_tail(&msta->poll_list, &dev->mt76.sta_poll_list);
 		spin_unlock_bh(&dev->mt76.sta_poll_lock);
 	}
 

@@ -230,6 +230,7 @@ struct mt76_wcid {
 
 	u32 tx_info;
 	bool sw_iv;
+	bool replay_dropped;
 
 	struct list_head list;
 	struct idr pktid;

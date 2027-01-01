@@ -233,6 +233,8 @@ int mt7603_mcu_init(struct mt7603_dev *dev)
 void mt7603_mcu_exit(struct mt7603_dev *dev)
 {
 	mt7603_mcu_restart(&dev->mt76);
+	napi_disable(&dev->mt76.napi[0]);
+    napi_disable(&dev->mt76.napi[1]);
 	skb_queue_purge(&dev->mt76.mcu.res_q);
 }
 

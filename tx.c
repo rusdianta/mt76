@@ -221,6 +221,11 @@ mt76_tx(struct mt76_dev *dev, struct ieee80211_sta *sta,
 	struct mt76_queue *q;
 	int qid = skb_get_queue_mapping(skb);
 
+	if (WARN_ON_ONCE(!wcid)) {
+		ieee80211_free_txskb(dev->hw, skb);
+		return;
+	}
+
 	if (ieee80211_is_deauth(hdr->frame_control))
 		qid = MT_TXQ_PSD;
 
@@ -229,7 +234,7 @@ mt76_tx(struct mt76_dev *dev, struct ieee80211_sta *sta,
 	}
 	skb_set_queue_mapping(skb, qid);
 
-	if (wcid && !(wcid->tx_info & MT_WCID_TX_INFO_SET))
+	if (!(wcid->tx_info & MT_WCID_TX_INFO_SET))
 		ieee80211_get_tx_rates(info->control.vif, sta, skb,
 				       info->control.rates, 1);
 

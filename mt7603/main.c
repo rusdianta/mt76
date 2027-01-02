@@ -71,6 +71,7 @@ mt7603_add_interface(struct ieee80211_hw *hw, struct ieee80211_vif *vif)
 	mvif->sta.wcid.hw_key_idx = -1;
 	mvif->sta.vif = mvif;
 	mt76_wcid_init(&mvif->sta.wcid);
+	mt76_wcid_rx_group_pn_set(&mvif->sta.wcid, vif, &mvif->rx_group_pn);
 
 	eth_broadcast_addr(bc_addr);
 	mt7603_wtbl_init(dev, idx, mvif->idx, bc_addr);
@@ -571,6 +572,9 @@ mt7603_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 	if (cmd != SET_KEY) {
 		if (idx == wcid->hw_key_idx)
 			wcid->hw_key_idx = -1;
+
+		if (!(key->flags & IEEE80211_KEY_FLAG_PAIRWISE))
+			mt76_wcid_rx_group_pn_clear(wcid, idx);
 
 		return 0;
 	}

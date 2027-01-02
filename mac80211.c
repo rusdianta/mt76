@@ -602,17 +602,29 @@ void mt76_wcid_key_setup(struct mt76_dev *dev, struct mt76_wcid *wcid,
 			 struct ieee80211_key_conf *key)
 {
 	struct ieee80211_key_seq seq;
+	struct mt76_rx_group_pn *group_pn;
 	int i;
 
+	spin_lock_bh(&wcid->pn_lock);
 	wcid->rx_check_pn = false;
 
 	if (!key)
-		return;
+		goto out;
 
 	if (key->cipher != WLAN_CIPHER_SUITE_CCMP)
-		return;
+		goto out;
 
 	wcid->rx_check_pn = true;
+
+	group_pn = wcid->rx_group_pn;
+	if (!(key->flags & IEEE80211_KEY_FLAG_PAIRWISE) &&
+	    group_pn && key->keyidx < 4) {
+		for (i = 0; i < IEEE80211_NUM_TIDS; i++) {
+			ieee80211_get_key_rx_seq(key, i, &seq);
+			memcpy(group_pn->pn[key->keyidx][i], seq.ccmp.pn, sizeof(seq.ccmp.pn));
+		}
+		group_pn->key_mask |= BIT(key->keyidx);
+	}
 
 	/* data frame */
 	for (i = 0; i < IEEE80211_NUM_TIDS; i++) {
@@ -624,6 +636,8 @@ void mt76_wcid_key_setup(struct mt76_dev *dev, struct mt76_wcid *wcid,
 	ieee80211_get_key_rx_seq(key, -1, &seq);
 	memcpy(wcid->rx_key_pn[i], seq.ccmp.pn, sizeof(seq.ccmp.pn));
 
+out:
+	spin_unlock_bh(&wcid->pn_lock);
 }
 EXPORT_SYMBOL(mt76_wcid_key_setup);
 
@@ -703,7 +717,9 @@ void mt76_check_ccmp_pn(struct sk_buff *skb)
 {
 	struct mt76_rx_status *status = (struct mt76_rx_status *)skb->cb;
 	struct mt76_wcid *wcid = status->wcid;
+	struct mt76_rx_group_pn *group_pn;
 	struct ieee80211_hdr *hdr;
+	u8 *rx_pn;
 	int security_idx;
 	int ret;
 
@@ -716,7 +732,7 @@ void mt76_check_ccmp_pn(struct sk_buff *skb)
 	if (status->skip_pn_check)
 		return;
 
-	if (!wcid || !wcid->rx_check_pn)
+	if (!wcid)
 		return;
 
 	hdr = (struct ieee80211_hdr *)skb->data;
@@ -736,24 +752,45 @@ void mt76_check_ccmp_pn(struct sk_buff *skb)
 	 * individually addressed robust Management frames that are received
 	 * with the To DS subfield equal to 0, [...]
 	 */
-	if (ieee80211_is_mgmt(hdr->frame_control) &&
-	    !ieee80211_has_tods(hdr->frame_control))
-		security_idx = IEEE80211_NUM_TIDS;
-	else
+	group_pn = status->group ? wcid->rx_group_pn : NULL;
+	if (ieee80211_is_mgmt(hdr->frame_control)) {
+		group_pn = NULL;
+		if (!ieee80211_has_tods(hdr->frame_control))
+			security_idx = IEEE80211_NUM_TIDS;
+		else
+			security_idx = status->tid;
+	} else {
 		security_idx = status->tid;
-
-	BUILD_BUG_ON(sizeof(status->iv) != sizeof(wcid->rx_key_pn[0]));
-	ret = memcmp(status->iv, wcid->rx_key_pn[security_idx],
-		     sizeof(status->iv));
-	if (ret <= 0) {
-		status->flag |= RX_FLAG_ONLY_MONITOR;
-		return;
 	}
 
-	memcpy(wcid->rx_key_pn[security_idx], status->iv, sizeof(status->iv));
+	spin_lock_bh(&wcid->pn_lock);
+	if (!wcid->rx_check_pn)
+		goto unlock;
+
+	if (group_pn) {
+		if (!(group_pn->key_mask & BIT(status->key_id)))
+			goto unlock;
+		rx_pn = group_pn->pn[status->key_id][security_idx];
+	} else {
+		rx_pn = wcid->rx_key_pn[security_idx];
+	}
+
+	BUILD_BUG_ON(sizeof(status->iv) != sizeof(wcid->rx_key_pn[0]));
+	ret = memcmp(status->iv, rx_pn, sizeof(status->iv));
+	if (ret <= 0) {
+		status->flag |= RX_FLAG_ONLY_MONITOR;
+		goto unlock;
+	}
+
+	memcpy(rx_pn, status->iv, sizeof(status->iv));
+	spin_unlock_bh(&wcid->pn_lock);
 
 	if (status->flag & RX_FLAG_IV_STRIPPED)
 		status->flag |= RX_FLAG_PN_VALIDATED;
+	return;
+
+unlock:
+	spin_unlock_bh(&wcid->pn_lock);
 }
 
 static void
@@ -1120,6 +1157,7 @@ void mt76_wcid_init(struct mt76_wcid *wcid)
 {
 	INIT_LIST_HEAD(&wcid->list);
 	idr_init(&wcid->pktid);
+	spin_lock_init(&wcid->pn_lock);
 }
 EXPORT_SYMBOL_GPL(mt76_wcid_init);
 

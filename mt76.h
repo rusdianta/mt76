@@ -226,6 +226,8 @@ struct mt76_wcid {
 
 	u8 rx_check_pn;
 	u8 rx_key_pn[IEEE80211_NUM_TIDS + 1][6];
+	struct mt76_rx_group_pn *rx_group_pn;
+	spinlock_t pn_lock;
 	u16 cipher;
 
 	u32 tx_info;
@@ -234,6 +236,11 @@ struct mt76_wcid {
 
 	struct list_head list;
 	struct idr pktid;
+};
+
+struct mt76_rx_group_pn {
+	u8 key_mask;
+	u8 pn[4][IEEE80211_NUM_TIDS][6];
 };
 
 struct mt76_txq {
@@ -417,7 +424,7 @@ struct mt76_rx_status {
 
 	u8 iv[6];
 
-	u8 aggr:1, skip_pn_check:1;
+	u8 aggr:1, skip_pn_check:1, group:1, key_id:2;
 	u8 tid;
 	u16 seqno;
 
@@ -796,6 +803,33 @@ void mt76_rx_aggr_stop(struct mt76_dev *dev, struct mt76_wcid *wcid, u8 tid);
 
 void mt76_wcid_key_setup(struct mt76_dev *dev, struct mt76_wcid *wcid,
 			 struct ieee80211_key_conf *key);
+
+static inline void
+mt76_wcid_rx_group_pn_set(struct mt76_wcid *wcid, struct ieee80211_vif *vif,
+			  struct mt76_rx_group_pn *group_pn)
+{
+	wcid->rx_group_pn = vif->type == NL80211_IFTYPE_STATION ? group_pn : NULL;
+}
+
+static inline void
+mt76_wcid_rx_group_pn_clear(struct mt76_wcid *wcid, u8 key_id)
+{
+	if (!wcid->rx_group_pn || key_id >= 4)
+		return;
+
+	spin_lock_bh(&wcid->pn_lock);
+	wcid->rx_group_pn->key_mask &= ~BIT(key_id);
+	spin_unlock_bh(&wcid->pn_lock);
+}
+
+static inline struct mt76_wcid *
+mt76_rx_group_wcid(struct mt76_wcid *wcid)
+{
+	if (!wcid || wcid->sta || !wcid->rx_group_pn)
+		return NULL;
+
+	return wcid;
+}
 
 void mt76_tx_status_lock(struct mt76_dev *dev, struct sk_buff_head *list)
 			 __acquires(&dev->status_lock);
